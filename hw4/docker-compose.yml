@@ -1,0 +1,78 @@
+services:
+  gateway:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [orders, payments]
+
+  orders:
+    build:
+      context: .
+      args:
+        SERVICE: orders
+    restart: on-failure
+    environment:
+      DATABASE_URL: postgres://market:market@orders-db/market?sslmode=disable
+      AMQP_URL: amqp://market:market@rabbit:5672/
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      rabbit:
+        condition: service_healthy
+
+  payments:
+    build:
+      context: .
+      args:
+        SERVICE: payments
+    restart: on-failure
+    environment:
+      DATABASE_URL: postgres://market:market@payments-db/market?sslmode=disable
+      AMQP_URL: amqp://market:market@rabbit:5672/
+    depends_on:
+      payments-db:
+        condition: service_healthy
+      rabbit:
+        condition: service_healthy
+
+  orders-db:
+    image: postgres:17-alpine
+    environment: &db-env
+      POSTGRES_USER: market
+      POSTGRES_PASSWORD: market
+      POSTGRES_DB: market
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+    healthcheck: &db-health
+      test: ["CMD", "pg_isready", "-U", "market", "-d", "market"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  payments-db:
+    image: postgres:17-alpine
+    environment: *db-env
+    volumes:
+      - payments-data:/var/lib/postgresql/data
+    healthcheck: *db-health
+
+  rabbit:
+    image: rabbitmq:4-alpine
+    hostname: rabbit
+    environment:
+      RABBITMQ_DEFAULT_USER: market
+      RABBITMQ_DEFAULT_PASS: market
+    volumes:
+      - messages:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  orders-data:
+  payments-data:
+  messages:
